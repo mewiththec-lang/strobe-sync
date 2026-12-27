@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Binary 20/30 Hz Strobe Switcher</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #0A0A0C;
+      color: #F4F4F5;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow-x: hidden;
+    }
+    /* Custom Range Sliders for Touch Friendliness */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 8px;
+      border-radius: 9999px;
+      background: #27272A;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #F4F4F5;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+      border: 2px solid #0A0A0C;
+      transition: transform 0.1s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:active {
+      transform: scale(1.15);
+    }
+    input[type="range"].accent-cyan::-webkit-slider-thumb {
+      background: #22D3EE;
+    }
+    input[type="range"].accent-amber::-webkit-slider-thumb {
+      background: #F59E0B;
+    }
+    /* Fullscreen strobe layer */
+    #strobe-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      background-color: #000000;
+      will-change: background-color, opacity;
+    }
+    /* Subtle pulsing indicator dot */
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    .animate-pulse-dot {
+      animation: pulse-dot 1s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- FULL-SCREEN STROBE FLASH LAYER -->
+  <div id="strobe-layer"></div>
+
+  <!-- TAP-TO-TOGGLE CONTROLS OVERLAY (Active only when strobing & UI hidden) -->
+  <div id="tap-overlay" class="fixed inset-0 z-20 hidden cursor-pointer" aria-label="Tap anywhere to show controls">
+    <div class="fixed top-4 right-4 bg-black/50 backdrop-blur-md border border-white/15 text-white/80 text-xs font-medium px-3 py-1.5 rounded-full flex items-center gap-2 pointer-events-none">
+      <span id="mini-hz-dot" class="w-2 h-2 rounded-full bg-cyan-400"></span>
+      <span id="mini-hz-text">20 Hz</span>
+      <span class="text-white/40">|</span>
+      <span>Tap for controls</span>
+    </div>
+  </div>
+
+  <!-- MAIN UI CONTAINER -->
+  <main id="ui-container" class="relative z-30 flex-1 w-full max-w-md mx-auto p-4 pb-8 flex flex-col gap-4 transition-opacity duration-300">
+
+    <!-- HEADER -->
+    <header class="flex items-center justify-between pt-1">
+      <div>
+        <h1 class="text-lg font-bold tracking-tight text-white">Binary Strobe</h1>
+        <p class="text-xs text-zinc-400">20 Hz ↔ 30 Hz Tempo Switcher</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="wakelock-badge" class="hidden text-[10px] font-semibold uppercase tracking-wider px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+          Awake
+        </span>
+        <span id="hz-refresh-badge" class="text-[11px] font-mono font-medium px-2.5 py-1 rounded-full bg-[#1A1A20] text-zinc-300 border border-zinc-800">
+          -- Hz Display
+        </span>
+      </div>
+    </header>
+
+    <!-- SAFETY WARNING BANNER (Shown before first start) -->
+    <section id="safety-banner" class="bg-red-950/40 border border-red-500/40 rounded-2xl p-4 flex flex-col gap-2">
+      <div class="flex items-center gap-2 text-red-400 font-semibold text-sm">
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/>
+        </svg>
+        <span>Photosensitive Epilepsy Warning</span>
+      </div>
+      <p class="text-xs text-red-200/90 leading-relaxed">
+        This app produces rapid flashing lights at <strong>20 Hz and 30 Hz</strong>, which can trigger seizures or discomfort in individuals with photosensitive epilepsy. Always keep your eyes closed during photic entrainment sessions, start at a lower brightness dimmer level, and stop immediately if you feel dizzy or unwell.
+      </p>
+    </section>
+
+    <!-- ERROR / MESSAGE BOX (No alert() used) -->
+    <div id="status-message" class="hidden bg-amber-950/50 border border-amber-500/40 text-amber-200 text-xs rounded-xl p-3"></div>
+
+    <!-- TELEMETRY CARD -->
+    <section class="bg-[#1A1A20] border border-zinc-800/80 rounded-2xl p-4 shadow-lg">
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <!-- Active Frequency -->
+        <div class="flex flex-col items-center justify-center p-2 rounded-xl bg-zinc-900/70 border border-zinc-800">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Active</span>
+          <span id="telemetry-hz" class="text-2xl font-extrabold text-cyan-400 mt-0.5 tabular-nums">20<span class="text-xs font-semibold ml-0.5">Hz</span></span>
+        </div>
+        <!-- Live BPM -->
+        <div class="flex flex-col items-center justify-center p-2 rounded-xl bg-zinc-900/70 border border-zinc-800">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Est. BPM</span>
+          <span id="telemetry-bpm" class="text-2xl font-extrabold text-white mt-0.5 tabular-nums">--</span>
+        </div>
+        <!-- Rolling Onset Count -->
+        <div class="flex flex-col items-center justify-center p-2 rounded-xl bg-zinc-900/70 border border-zinc-800">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Onsets (5s)</span>
+          <span id="telemetry-onsets" class="text-2xl font-extrabold text-zinc-200 mt-0.5 tabular-nums">0</span>
+        </div>
+      </div>
+
+      <!-- LIVE AUDIO ENERGY METER -->
+      <div class="mt-4">
+        <div class="flex items-center justify-between text-xs mb-1.5">
+          <span class="text-zinc-400 font-medium">Low-Freq Energy (40–200 Hz)</span>
+          <span id="energy-readout" class="font-mono text-zinc-300">0%</span>
+        </div>
+        <div class="relative w-full h-4 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800">
+          <!-- Energy Bar -->
+          <div id="energy-bar" class="h-full w-0 bg-gradient-to-r from-cyan-500 to-amber-400 transition-[width] duration-75 ease-out rounded-full"></div>
+          <!-- Threshold Marker -->
+          <div id="threshold-marker" class="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_6px_rgba(255,255,255,0.9)]" style="left: 55%;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- START / STOP & HIDE CONTROLS -->
+    <section class="flex gap-2">
+      <button id="start-stop-btn" class="flex-1 py-4 px-5 rounded-2xl font-bold text-base tracking-wide bg-cyan-500 hover:bg-cyan-400 active:scale-[0.98] text-zinc-950 shadow-lg shadow-cyan-500/20 transition-all">
+        Start Strobe
+      </button>
+      <button id="hide-ui-btn" class="hidden py-4 px-4 rounded-2xl font-semibold text-sm bg-[#1A1A20] border border-zinc-700 text-zinc-200 active:scale-[0.98] transition-all">
+        Hide UI
+      </button>
+    </section>
+
+    <!-- MANUAL OVERRIDE TOGGLE -->
+    <section class="bg-[#1A1A20] border border-zinc-800/80 rounded-2xl p-4">
+      <div class="flex items-center justify-between mb-2.5">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Mode Override</h2>
+        <span id="mode-status-label" class="text-xs font-medium text-cyan-400">Auto (Hysteresis)</span>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <button data-mode="auto" class="mode-btn py-2.5 rounded-xl text-xs font-bold border transition-all bg-zinc-800 text-white border-zinc-600">
+          Auto
+        </button>
+        <button data-mode="20" class="mode-btn py-2.5 rounded-xl text-xs font-bold border transition-all bg-zinc-900/60 text-zinc-400 border-zinc-800 hover:text-cyan-300">
+          Force 20 Hz
+        </button>
+        <button data-mode="30" class="mode-btn py-2.5 rounded-xl text-xs font-bold border transition-all bg-zinc-900/60 text-zinc-400 border-zinc-800 hover:text-amber-300">
+          Force 30 Hz
+        </button>
+      </div>
+    </section>
+
+    <!-- AUDIO & HYSTERESIS CONTROLS -->
+    <section class="bg-[#1A1A20] border border-zinc-800/80 rounded-2xl p-4 flex flex-col gap-4">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Audio &amp; Tempo Thresholds</h2>
+
+      <!-- Sensitivity / Onset Threshold -->
+      <div>
+        <div class="flex justify-between text-xs mb-1.5">
+          <label for="threshold-slider" class="text-zinc-300 font-medium">Onset Threshold</label>
+          <span id="threshold-val" class="font-mono text-white">55%</span>
+        </div>
+        <input id="threshold-slider" type="range" min="10" max="95" value="55" />
+      </div>
+
+      <!-- Switch UP to 30 Hz -->
+      <div>
+        <div class="flex justify-between text-xs mb-1.5">
+          <label for="up-bpm-slider" class="text-amber-400 font-medium">Switch UP to 30 Hz</label>
+          <span id="up-bpm-val" class="font-mono text-amber-300">125 BPM</span>
+        </div>
+        <input id="up-bpm-slider" type="range" min="80" max="180" value="125" class="accent-amber" />
+      </div>
+
+      <!-- Switch DOWN to 20 Hz -->
+      <div>
+        <div class="flex justify-between text-xs mb-1.5">
+          <label for="down-bpm-slider" class="text-cyan-400 font-medium">Switch DOWN to 20 Hz</label>
+          <span id="down-bpm-val" class="font-mono text-cyan-300">115 BPM</span>
+        </div>
+        <input id="down-bpm-slider" type="range" min="70" max="170" value="115" class="accent-cyan" />
+      </div>
+    </section>
+
+    <!-- STROBE OUTPUT CONTROLS -->
+    <section class="bg-[#1A1A20] border border-zinc-800/80 rounded-2xl p-4 flex flex-col gap-4">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Strobe Output</h2>
+
+      <!-- Duty Cycle -->
+      <div>
+        <div class="flex justify-between text-xs mb-1.5">
+          <label for="duty-slider" class="text-zinc-300 font-medium">Duty Cycle (ON duration)</label>
+          <span id="duty-val" class="font-mono text-white">50%</span>
+        </div>
+        <input id="duty-slider" type="range" min="10" max="50" value="50" />
+      </div>
+
+      <!-- Max Brightness Dimmer -->
+      <div>
+        <div class="flex justify-between text-xs mb-1.5">
+          <label for="brightness-slider" class="text-zinc-300 font-medium">Max Brightness Dimmer</label>
+          <span id="brightness-val" class="font-mono text-white">100%</span>
+        </div>
+        <input id="brightness-slider" type="range" min="10" max="100" value="100" />
+      </div>
+    </section>
+
+    <footer class="text-center text-[11px] text-zinc-500 pt-1">
+      Runs locally in browser. Requires HTTPS for microphone access.
+    </footer>
+  </main>
+
+  <script>
+    // =========================================================================
+    // STATE & CONFIGURATION
+    // =========================================================================
+    const state = {
+      running: false,
+      uiHidden: false,
+      mode: 'auto',              // 'auto' | '20' | '30'
+      currentHz: 20,             // Active discrete strobe frequency (20 or 30)
+      dutyCycle: 0.50,           // 0.10 to 0.50
+      maxBrightness: 1.0,        // 0.10 to 1.0
+      onsetThreshold: 0.55,      // 0.10 to 0.95 (normalized 0..1)
+      upBpm: 125,                // Switch UP to 30 Hz
+      downBpm: 115,              // Switch DOWN to 20 Hz
+      smoothedBpm: 0,
+      onsetTimestamps: [],       // Rolling 5-second window (ms)
+      lastOnsetTime: 0,          // Cooldown tracker (ms)
+      lastEnergy: 0,
+      wakeLock: null,
+      displayRefreshHz: 60,
+      rafId: null,
+      strobeStartTime: 0
+    };
+
+    // Audio nodes
+    let audioCtx = null;
+    let analyser = null;
+    let micStream = null;
+    let freqData = null;
+    let lowBinStart = 0;
+    let lowBinEnd = 0;
+
+    // DOM Elements
+    const strobeLayer = document.getElementById('strobe-layer');
+    const uiContainer = document.getElementById('ui-container');
+    const tapOverlay = document.getElementById('tap-overlay');
+    const safetyBanner = document.getElementById('safety-banner');
+    const statusMessage = document.getElementById('status-message');
+    const startStopBtn = document.getElementById('start-stop-btn');
+    const hideUiBtn = document.getElementById('hide-ui-btn');
+    const wakelockBadge = document.getElementById('wakelock-badge');
+    const hzRefreshBadge = document.getElementById('hz-refresh-badge');
+
+    const telemetryHz = document.getElementById('telemetry-hz');
+    const telemetryBpm = document.getElementById('telemetry-bpm');
+    const telemetryOnsets = document.getElementById('telemetry-onsets');
+    const energyBar = document.getElementById('energy-bar');
+    const energyReadout = document.getElementById('energy-readout');
+    const thresholdMarker = document.getElementById('threshold-marker');
+    const miniHzDot = document.getElementById('mini-hz-dot');
+    const miniHzText = document.getElementById('mini-hz-text');
+    const modeStatusLabel = document.getElementById('mode-status-label');
+
+    // Sliders
+    const thresholdSlider = document.getElementById('threshold-slider');
+    const thresholdVal = document.getElementById('threshold-val');
+    const upBpmSlider = document.getElementById('up-bpm-slider');
+    const upBpmVal = document.getElementById('up-bpm-val');
+    const downBpmSlider = document.getElementById('down-bpm-slider');
+    const downBpmVal = document.getElementById('down-bpm-val');
+    const dutySlider = document.getElementById('duty-slider');
+    const dutyVal = document.getElementById('duty-val');
+    const brightnessSlider = document.getElementById('brightness-slider');
+    const brightnessVal = document.getElementById('brightness-val');
+
+    // =========================================================================
+    // HELPER: STATUS MESSAGE (NO alert())
+    // =========================================================================
+    function showMessage(text) {
+      statusMessage.textContent = text;
+      statusMessage.classList.remove('hidden');
+    }
+    function clearMessage() {
+      statusMessage.classList.add('hidden');
+      statusMessage.textContent = '';
+    }
+
+    // =========================================================================
+    // DISPLAY REFRESH RATE DETECTION (rAF sampling)
+    // =========================================================================
+    function measureDisplayRefreshRate() {
+      let frames = 0;
+      const start = performance.now();
+      function sample(now) {
+        frames++;
+        if (now - start >= 1000) {
+          const rawHz = frames / ((now - start) / 1000);
+          // Snap to common display rates
+          if (rawHz >= 105) state.displayRefreshHz = 120;
+          else if (rawHz >= 75) state.displayRefreshHz = 90;
+          else state.displayRefreshHz = 60;
+          hzRefreshBadge.textContent = `${state.displayRefreshHz} Hz Display`;
+          return;
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    }
+
+    // =========================================================================
+    // WAKE LOCK SUPPORT
+    // =========================================================================
+    async function requestWakeLock() {
+      if (!('wakeLock' in navigator)) return;
+      try {
+        state.wakeLock = await navigator.wakeLock.request('screen');
+        wakelockBadge.classList.remove('hidden');
+        state.wakeLock.addEventListener('release', () => {
+          wakelockBadge.classList.add('hidden');
+        });
+      } catch (err) {
+        console.warn('WakeLock failed:', err);
+      }
+    }
+
+    async function releaseWakeLock() {
+      if (state.wakeLock) {
+        try {
+          await state.wakeLock.release();
+        } catch (err) {
+          console.warn('WakeLock release failed:', err);
+        }
+        state.wakeLock = null;
+      }
+      wakelockBadge.classList.add('hidden');
+    }
+
+    // Re-acquire WakeLock when returning to tab
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.running) {
+        requestWakeLock();
+      }
+    });
+
+    // =========================================================================
+    // WEB AUDIO API: MICROPHONE & LOW-FREQ ENERGY ANALYSER
+    // =========================================================================
+    async function startAudio() {
+      try {
+        clearMessage();
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+        const source = audioCtx.createMediaStreamSource(micStream);
+
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.25; // Fast response for percussive transients
+
+        source.connect(analyser);
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+
+        // Calculate bin indices for 40–200 Hz
+        const nyquist = audioCtx.sampleRate / 2;
+        const binWidth = nyquist / analyser.frequencyBinCount;
+        lowBinStart = Math.max(1, Math.floor(40 / binWidth));
+        lowBinEnd = Math.min(analyser.frequencyBinCount - 1, Math.ceil(200 / binWidth));
+
+        return true;
+      } catch (err) {
+        showMessage('Microphone access denied or unavailable. Ensure you are using HTTPS on Chrome and allow mic permissions. You can still use Force 20 Hz / 30 Hz.');
+        console.error('Audio init error:', err);
+        return false;
+      }
+    }
+
+    function stopAudio() {
+      if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+      }
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+      analyser = null;
+      freqData = null;
+    }
+
+    // =========================================================================
+    // ONSET & ROLLING 5-SECOND BPM ESTIMATION
+    // =========================================================================
+    const WINDOW_MS = 5000;
+    const MIN_ONSET_COOLDOWN_MS = 220; // Cap at ~272 BPM max to avoid double-triggers
+
+    function processAudio(nowMs) {
+      if (!analyser || !freqData) return;
+
+      analyser.getByteFrequencyData(freqData);
+
+      // Compute average normalized energy across 40–200 Hz bins
+      let sum = 0;
+      const count = lowBinEnd - lowBinStart + 1;
+      for (let i = lowBinStart; i <= lowBinEnd; i++) {
+        sum += freqData[i];
+      }
+      const energy = count > 0 ? (sum / count) / 255 : 0;
+
+      // Detect rising-edge onset above threshold with cooldown
+      const isRisingEdge = energy >= state.onsetThreshold && energy > state.lastEnergy + 0.015;
+      if (isRisingEdge && (nowMs - state.lastOnsetTime) >= MIN_ONSET_COOLDOWN_MS) {
+        state.lastOnsetTime = nowMs;
+        state.onsetTimestamps.push(nowMs);
+      }
+      state.lastEnergy = energy;
+
+      // Prune timestamps older than 5 seconds
+      const cutoff = nowMs - WINDOW_MS;
+      while (state.onsetTimestamps.length > 0 && state.onsetTimestamps[0] < cutoff) {
+        state.onsetTimestamps.shift();
+      }
+
+      // Estimate BPM from rolling onset count (extrapolated to 60 seconds)
+      const onsetCount = state.onsetTimestamps.length;
+      if (onsetCount >= 2) {
+        const spanMs = nowMs - state.onsetTimestamps[0];
+        // Use average inter-onset interval for smoother live BPM when possible
+        let instantBpm = 0;
+        if (spanMs >= 1000) {
+          instantBpm = ((onsetCount - 1) / (spanMs / 1000)) * 60;
+        } else {
+          instantBpm = (onsetCount / (WINDOW_MS / 1000)) * 60;
+        }
+        // Exponential moving average smoothing
+        state.smoothedBpm = state.smoothedBpm === 0
+          ? instantBpm
+          : (state.smoothedBpm * 0.85) + (instantBpm * 0.15);
+      } else {
+        // Slowly decay BPM when silent
+        state.smoothedBpm *= 0.96;
+        if (state.smoothedBpm < 20) state.smoothedBpm = 0;
+      }
+
+      // Binary 20 Hz <-> 30 Hz Hysteresis Switching
+      if (state.mode === 'auto') {
+        if (state.currentHz === 20 && state.smoothedBpm >= state.upBpm) {
+          state.currentHz = 30;
+        } else if (state.currentHz === 30 && state.smoothedBpm <= state.downBpm) {
+          state.currentHz = 20;
+        }
+      }
+
+      // Update UI Telemetry (only if visible to save DOM overhead)
+      if (!state.uiHidden) {
+        const energyPct = Math.round(energy * 100);
+        energyBar.style.width = `${energyPct}%`;
+        energyReadout.textContent = `${energyPct}%`;
+        telemetryOnsets.textContent = onsetCount;
+        telemetryBpm.textContent = state.smoothedBpm > 0 ? Math.round(state.smoothedBpm) : '--';
+        updateHzIndicators();
+      } else {
+        // Still update mini indicator text
+        updateHzIndicators();
+      }
+    }
+
+    function updateHzIndicators() {
+      const is30 = state.currentHz === 30;
+      telemetryHz.innerHTML = `${state.currentHz}<span class="text-xs font-semibold ml-0.5">Hz</span>`;
+      telemetryHz.className = is30
+        ? 'text-2xl font-extrabold text-amber-400 mt-0.5 tabular-nums'
+        : 'text-2xl font-extrabold text-cyan-400 mt-0.5 tabular-nums';
+
+      miniHzText.textContent = `${state.currentHz} Hz`;
+      miniHzDot.className = is30
+        ? 'w-2 h-2 rounded-full bg-amber-400'
+        : 'w-2 h-2 rounded-full bg-cyan-400';
+    }
+
+    // =========================================================================
+    // HIGH-PRECISION FULL-SCREEN STROBE LOOP
+    // =========================================================================
+    function mainLoop(now) {
+      if (!state.running) return;
+
+      // 1. Audio analysis & BPM update
+      processAudio(now);
+
+      // 2. Phase-locked strobe calculation (performance.now())
+      const periodMs = 1000 / state.currentHz; // 50 ms for 20 Hz, 33.33 ms for 30 Hz
+      const elapsed = now - state.strobeStartTime;
+      const phase = (elapsed % periodMs) / periodMs;
+
+      if (phase < state.dutyCycle) {
+        // ON phase: White scaled by Max Brightness opacity dimmer
+        const gray = Math.round(255 * state.maxBrightness);
+        strobeLayer.style.backgroundColor = `rgb(${gray}, ${gray}, ${gray})`;
+      } else {
+        // OFF phase: Pure black
+        strobeLayer.style.backgroundColor = '#000000';
+      }
+
+      state.rafId = requestAnimationFrame(mainLoop);
+    }
+
+    // =========================================================================
+    // CONTROLS & INTERACTION
+    // =========================================================================
+    async function toggleStartStop() {
+      if (!state.running) {
+        // Hide safety banner once user explicitly starts
+        safetyBanner.classList.add('hidden');
+        state.onsetTimestamps = [];
+        state.smoothedBpm = 0;
+        state.lastEnergy = 0;
+
+        await startAudio();
+        await requestWakeLock();
+
+        state.running = true;
+        state.strobeStartTime = performance.now();
+
+        startStopBtn.textContent = 'Stop Strobe';
+        startStopBtn.className = 'flex-1 py-4 px-5 rounded-2xl font-bold text-base tracking-wide bg-red-600 hover:bg-red-500 active:scale-[0.98] text-white shadow-lg shadow-red-600/25 transition-all';
+        hideUiBtn.classList.remove('hidden');
+
+        // Auto-hide UI so full screen flashes cleanly
+        setUiHidden(true);
+
+        state.rafId = requestAnimationFrame(mainLoop);
+      } else {
+        state.running = false;
+        if (state.rafId) cancelAnimationFrame(state.rafId);
+        strobeLayer.style.backgroundColor = '#000000';
+
+        stopAudio();
+        await releaseWakeLock();
+
+        setUiHidden(false);
+        startStopBtn.textContent = 'Start Strobe';
+        startStopBtn.className = 'flex-1 py-4 px-5 rounded-2xl font-bold text-base tracking-wide bg-cyan-500 hover:bg-cyan-400 active:scale-[0.98] text-zinc-950 shadow-lg shadow-cyan-500/20 transition-all';
+        hideUiBtn.classList.add('hidden');
+        energyBar.style.width = '0%';
+        energyReadout.textContent = '0%';
+      }
+    }
+
+    function setUiHidden(hidden) {
+      state.uiHidden = hidden;
+      if (hidden) {
+        uiContainer.classList.add('opacity-0', 'pointer-events-none');
+        tapOverlay.classList.remove('hidden');
+      } else {
+        uiContainer.classList.remove('opacity-0', 'pointer-events-none');
+        tapOverlay.classList.add('hidden');
+      }
+    }
+
+    startStopBtn.addEventListener('click', toggleStartStop);
+    hideUiBtn.addEventListener('click', () => setUiHidden(true));
+    tapOverlay.addEventListener('click', () => setUiHidden(false));
+
+    // Mode Override buttons
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-mode');
+        state.mode = mode;
+
+        // Reset button styles
+        document.querySelectorAll('.mode-btn').forEach(b => {
+          b.className = 'mode-btn py-2.5 rounded-xl text-xs font-bold border transition-all bg-zinc-900/60 text-zinc-400 border-zinc-800';
+        });
+
+        if (mode === 'auto') {
+          btn.className = 'mode-btn py-2.5 rounded-xl text-xs font-bold border transition-all bg-zinc-800 text-white border-zinc-600';
+          modeStatusLabel.textContent = 'Auto (Hysteresis)';
+          modeStatusLabel.className = 'text-xs font-medium text-cyan-400';
+        } else if (mode === '20') {
+          state.currentHz = 20;
+          btn.className = 'mode-btn py-2.5 rounded-xl text-xs font-bold border transition-all bg-cyan-500/20 text-cyan-300 border-cyan-500/50';
+          modeStatusLabel.textContent = 'Forced 20 Hz';
+          modeStatusLabel.className = 'text-xs font-medium text-cyan-400';
+        } else if (mode === '30') {
+          state.currentHz = 30;
+          btn.className = 'mode-btn py-2.5 rounded-xl text-xs font-bold border transition-all bg-amber-500/20 text-amber-300 border-amber-500/50';
+          modeStatusLabel.textContent = 'Forced 30 Hz';
+          modeStatusLabel.className = 'text-xs font-medium text-amber-400';
+        }
+        updateHzIndicators();
+      });
+    });
+
+    // Slider bindings
+    thresholdSlider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.onsetThreshold = val / 100;
+      thresholdVal.textContent = `${val}%`;
+      thresholdMarker.style.left = `${val}%`;
+    });
+
+    upBpmSlider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.upBpm = val;
+      upBpmVal.textContent = `${val} BPM`;
+      // Ensure hysteresis gap: DOWN threshold stays below UP
+      if (state.downBpm >= val - 5) {
+        state.downBpm = Math.max(70, val - 5);
+        downBpmSlider.value = state.downBpm;
+        downBpmVal.textContent = `${state.downBpm} BPM`;
+      }
+    });
+
+    downBpmSlider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.downBpm = val;
+      downBpmVal.textContent = `${val} BPM`;
+      // Ensure hysteresis gap: UP threshold stays above DOWN
+      if (state.upBpm <= val + 5) {
+        state.upBpm = Math.min(180, val + 5);
+        upBpmSlider.value = state.upBpm;
+        upBpmVal.textContent = `${state.upBpm} BPM`;
+      }
+    });
+
+    dutySlider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.dutyCycle = val / 100;
+      dutyVal.textContent = `${val}%`;
+    });
+
+    brightnessSlider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.maxBrightness = val / 100;
+      brightnessVal.textContent = `${val}%`;
+    });
+
+    // Initialize refresh rate check on load
+    window.addEventListener('load', () => {
+      measureDisplayRefreshRate();
+      updateHzIndicators();
+    });
+  </script>
+</body>
+</html>
